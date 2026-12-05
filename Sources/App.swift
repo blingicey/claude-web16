@@ -91,6 +91,10 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private var webView: WKWebView!
     private let splash = UIView()
     private var splashRemoved = false
+    private let diag = UITextView()
+    private var diagLines: [String] = []
+    private var finished = false
+    private var crashCount = 0
 
     override func loadView() {
         let cfg = WKWebViewConfiguration()
@@ -123,14 +127,48 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     override func viewDidLoad() {
         super.viewDidLoad()
         installSplash()
+        installDiag()
         installMenuGesture()
-        guard Config.optimizations else { webView.load(URLRequest(url: Config.home)); return }
+        log("启动 iOS \(UIDevice.current.systemVersion) 优化=\(Config.optimizations ? "开" : "关")")
+        guard Config.optimizations else { startLoad(); return }
+        log("编译拦截规则…")
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "speed-v1", encodedContentRuleList: Config.contentRules) { [weak self] list, error in
             guard let self else { return }
-            if let list { self.webView.configuration.userContentController.add(list) }
-            if let error { NSLog("rule list error: \(error)") }
-            self.webView.load(URLRequest(url: Config.home))
+            if let list { self.webView.configuration.userContentController.add(list); self.log("拦截规则 OK") }
+            if let error { self.log("拦截规则失败: \(error.localizedDescription)") }
+            self.startLoad()
+        }
+    }
+
+    private func startLoad() {
+        log("开始加载 \(Config.home.absoluteString)")
+        webView.load(URLRequest(url: Config.home))
+    }
+
+    // MARK: Diagnostics (on screen until the page finishes loading)
+    private func installDiag() {
+        diag.isEditable = false
+        diag.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        diag.textColor = .label
+        diag.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.92)
+        diag.layer.cornerRadius = 8
+        diag.frame = CGRect(x: 12, y: view.bounds.height - 280, width: view.bounds.width - 24, height: 220)
+        diag.autoresizingMask = [.flexibleWidth, .flexibleTopMargin]
+        view.addSubview(diag)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let self, !self.finished else { return }
+            self.log("20 秒仍未加载完。三指长按可开菜单（刷新/关闭优化）。请截图发给开发者。")
+        }
+    }
+
+    private func log(_ s: String) {
+        let t = String(format: "%.1f", ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 1000))
+        diagLines.append("[\(t)] \(s)")
+        NSLog("diag: \(s)")
+        DispatchQueue.main.async {
+            self.diag.text = self.diagLines.suffix(40).joined(separator: "\n")
+            self.view.bringSubviewToFront(self.diag)
         }
     }
 
@@ -219,16 +257,40 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         decisionHandler(.allow)
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        log("连接中: \(webView.url?.host ?? "?")")
+    }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        log("收到页面: \(webView.url?.host ?? "?")")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.removeSplash() }
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { removeSplash() }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { removeSplash() }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { removeSplash() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        log("加载完成")
+        removeSplash()
+        if !finished {
+            finished = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.diag.isHidden = true }
+        }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        log("加载出错: \(Self.describe(error))"); removeSplash()
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        log("连接失败: \(Self.describe(error))"); removeSplash()
+    }
 
-    /// iOS killed the page under memory pressure — reload silently.
+    static func describe(_ error: Error) -> String {
+        let e = error as NSError
+        return "\(e.domain) \(e.code) \(e.localizedDescription)"
+    }
+
+    /// Page process died (memory or crash). Reload, but give up after 3 so it can't loop forever.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
+        crashCount += 1
+        log("网页进程崩溃（第 \(crashCount) 次）")
+        diag.isHidden = false
+        removeSplash()
+        if crashCount <= 3 { webView.reload() } else { log("已停止自动重开。三指长按→关闭加速优化，重开 App 再试。") }
     }
 
     // MARK: WKUIDelegate
