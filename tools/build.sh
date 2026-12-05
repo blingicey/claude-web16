@@ -7,6 +7,7 @@ rm -rf build && mkdir -p "$APP"
 xcrun -sdk iphoneos swiftc -target arm64-apple-ios16.0 -O \
   -parse-as-library Sources/*.swift -o "$APP/ClaudeWeb"
 cp Resources/Info.plist "$APP/Info.plist"
+cp Resources/icons/*.png "$APP/"
 plutil -lint "$APP/Info.plist"
 codesign -f -s - --entitlements Resources/app.entitlements "$APP"
 (cd build && zip -qry ClaudeWeb.ipa Payload)
