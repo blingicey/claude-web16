@@ -136,7 +136,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         // Container keeps the page below the status bar / above the home bar; its colour follows the page.
         let container = UIView()
         container.backgroundColor = .systemBackground
-        webView = WKWebView(frame: .zero, configuration: cfg)
+        webView = NoZoomWebView(frame: .zero, configuration: cfg)
         webView.customUserAgent = Self.safariUA()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -343,6 +343,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         sv.minimumZoomScale = 1
         sv.maximumZoomScale = 1
         sv.setZoomScale(1, animated: false)
+        webView.evaluateJavaScript("(document.querySelector('meta[name=viewport]')||{}).content") { [weak self] r, _ in
+            self?.log("缩放: 上限 \(sv.maximumZoomScale) 双指 \(sv.pinchGestureRecognizer?.isEnabled == true ? "开" : "关") viewport=\(r ?? "无")")
+        }
     }
 
     static func describe(_ error: Error) -> String {
@@ -459,4 +462,11 @@ final class PopupController: UIViewController, WKUIDelegate, WKNavigationDelegat
         a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
         present(a, animated: true)
     }
+}
+
+/// WKWebView whose scroll view has nothing to zoom: WebKit re-enables pinch on every page/viewport change,
+/// so answer the scroll-view delegate's "which view zooms?" with nil. Blocks pinch and double-tap zoom.
+final class NoZoomWebView: WKWebView {
+    @objc(viewForZoomingInScrollView:)
+    func noZoomView(in scrollView: UIScrollView) -> UIView? { nil }
 }
