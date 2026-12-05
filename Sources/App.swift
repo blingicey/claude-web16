@@ -80,6 +80,29 @@ enum Config {
         """
     }
 
+    /// No pinch / double-tap zoom: keep viewport locked even if the site rewrites its meta tag, and swallow gesture events.
+    static let noZoomScript = """
+    (function(){
+      var want='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no';
+      function lock(){
+        if(!document.head)return;
+        var m=document.querySelector('meta[name=viewport]');
+        if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}
+        var c=m.getAttribute('content')||'';
+        if(c.indexOf('user-scalable=no')<0||c.indexOf('maximum-scale=1')<0){
+          m.setAttribute('content',(c?c.replace(/,?\\s*(maximum-scale|minimum-scale|user-scalable)=[^,]*/g,'')+',':'')+'maximum-scale=1,user-scalable=no');
+        }
+      }
+      ['gesturestart','gesturechange','gestureend'].forEach(function(t){
+        document.addEventListener(t,function(e){e.preventDefault();},{passive:false});
+      });
+      document.addEventListener('touchmove',function(e){ if(e.touches&&e.touches.length>1) e.preventDefault(); },{passive:false});
+      lock();
+      document.addEventListener('DOMContentLoaded',lock);
+      new MutationObserver(lock).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});
+    })();
+    """
+
     private static func jsString(_ s: String) -> String {
         let data = try! JSONSerialization.data(withJSONObject: [s])
         let arr = String(data: data, encoding: .utf8)!       // ["..."]
@@ -103,6 +126,8 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         cfg.mediaTypesRequiringUserActionForPlayback = []  // voice replies can autoplay
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = true
         cfg.preferences.isFraudulentWebsiteWarningEnabled = false   // skip Safe Browsing lookups
+        cfg.userContentController.addUserScript(
+            WKUserScript(source: Config.noZoomScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if Config.optimizations {
             cfg.userContentController.addUserScript(
                 WKUserScript(source: Config.speedScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -292,10 +317,12 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         log("收到页面: \(webView.url?.host ?? "?")")
+        disableZoom()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.removeSplash() }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         log("加载完成")
+        disableZoom()
         removeSplash()
         if !finished {
             finished = true
@@ -307,6 +334,15 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         log("连接失败: \(Self.describe(error))"); removeSplash()
+    }
+
+    /// Native side of the zoom lock (WebKit may re-enable the pinch recognizer per page).
+    private func disableZoom() {
+        let sv = webView.scrollView
+        sv.pinchGestureRecognizer?.isEnabled = false
+        sv.minimumZoomScale = 1
+        sv.maximumZoomScale = 1
+        sv.setZoomScale(1, animated: false)
     }
 
     static func describe(_ error: Error) -> String {
