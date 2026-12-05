@@ -108,6 +108,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                 WKUserScript(source: Config.speedScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
 
+        // Container keeps the page below the status bar / above the home bar; its colour follows the page.
+        let container = UIView()
+        container.backgroundColor = .systemBackground
         webView = WKWebView(frame: .zero, configuration: cfg)
         webView.customUserAgent = Self.safariUA()
         webView.navigationDelegate = self
@@ -121,8 +124,35 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         sv.bounces = false
         sv.alwaysBounceVertical = false
         if #available(iOS 16.4, *) { webView.isInspectable = true }   // Mac Safari remote debugging
-        view = webView
+        sv.contentInsetAdjustmentBehavior = .never
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(webView)
+        let g = container.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: g.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: g.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: g.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: g.trailingAnchor),
+        ])
+        view = container
+        colorObs = webView.observe(\.themeColor, options: [.new]) { [weak self] _, _ in self?.syncBarColor() }
+        colorObs2 = webView.observe(\.underPageBackgroundColor, options: [.new]) { [weak self] _, _ in self?.syncBarColor() }
     }
+
+    private var colorObs: NSKeyValueObservation?
+    private var colorObs2: NSKeyValueObservation?
+
+    /// Paint status-bar / home-bar strips with the page's own colour so it still looks full-screen.
+    private func syncBarColor() {
+        let c = webView.themeColor ?? webView.underPageBackgroundColor ?? .systemBackground
+        view.backgroundColor = c
+        var white: CGFloat = 1, alpha: CGFloat = 1
+        c.resolvedColor(with: traitCollection).getWhite(&white, alpha: &alpha)
+        let style: UIStatusBarStyle = white < 0.5 ? .lightContent : .darkContent
+        if style != barStyle { barStyle = style; setNeedsStatusBarAppearanceUpdate() }
+    }
+    private var barStyle: UIStatusBarStyle = .default
+    override var preferredStatusBarStyle: UIStatusBarStyle { barStyle }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -294,13 +324,19 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     // MARK: WKUIDelegate
-    /// target=_blank / window.open
+    /// target=_blank / window.open. Sign-in popups (Google etc.) must be real child windows so they can
+    /// report back to the opener; plain external links still go to an in-app Safari sheet.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url {
-            if Self.isInternal(url) { webView.load(action.request) } else { openExternally(url) }
+        if let url = action.request.url, let s = url.scheme?.lowercased(), s == "http" || s == "https",
+           !Self.isInternal(url) {
+            openExternally(url); return nil
         }
-        return nil
+        log("弹出窗口: \(action.request.url?.host ?? "空白页")")
+        let popup = PopupController(configuration: configuration)
+        let top = presentedViewController ?? self
+        top.present(popup, animated: true)
+        return popup.webView
     }
 
     /// Microphone / camera for voice mode — grant without a second web prompt (system prompt still applies once).
@@ -322,6 +358,69 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
         a.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
         a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        present(a, animated: true)
+    }
+}
+
+/// Child window for window.open (OAuth sign-in popups). Keeps the opener link so the login can report back.
+final class PopupController: UIViewController, WKUIDelegate, WKNavigationDelegate {
+    let webView: WKWebView
+
+    init(configuration: WKWebViewConfiguration) {
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init(nibName: nil, bundle: nil)
+        webView.customUserAgent = WebViewController.safariUA()
+        webView.uiDelegate = self
+        webView.navigationDelegate = self
+        modalPresentationStyle = .pageSheet
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        let bar = UINavigationBar()
+        let item = UINavigationItem(title: "登录")
+        item.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+            self?.dismiss(animated: true)
+        })
+        bar.items = [item]
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bar); view.addSubview(webView)
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    /// window.close() from the sign-in page -> close the sheet.
+    func webViewDidClose(_ webView: WKWebView) { dismiss(animated: true) }
+
+    /// Nested popups: just open them in this same sheet.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        webView.load(action.request); return nil
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, let s = url.scheme?.lowercased(),
+           !["http", "https", "about", "blob", "data"].contains(s) {
+            UIApplication.shared.open(url); return decisionHandler(.cancel)
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
         present(a, animated: true)
     }
 }
