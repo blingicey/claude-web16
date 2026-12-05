@@ -124,7 +124,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         super.viewDidLoad()
         installSplash()
         installMenuGesture()
-        guard Config.optimizations else { return webView.load(URLRequest(url: Config.home)) }
+        guard Config.optimizations else { webView.load(URLRequest(url: Config.home)); return }
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "speed-v1", encodedContentRuleList: Config.contentRules) { [weak self] list, error in
             guard let self else { return }
