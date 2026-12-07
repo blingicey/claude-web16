@@ -259,7 +259,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     /// Reload the current page, or start over when nothing was ever loaded (reload() does nothing then).
     private func reloadPage() {
-        if webView.url == nil { startLoad() } else { webView.reload() }
+        // After the web process is killed, url is nil but the history still holds the page the user was on:
+        // reload() brings that page back. Only go home when nothing was ever loaded.
+        if webView.url == nil, webView.backForwardList.currentItem == nil { startLoad() } else { webView.reload() }
     }
 
     @objc private func appBecameActive() {
