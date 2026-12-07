@@ -9,8 +9,8 @@
 	<key>CFBundleDisplayName</key><string>Claude Web</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-	<key>CFBundleShortVersionString</key><string>0.7</string>
-	<key>CFBundleVersion</key><string>7</string>
+	<key>CFBundleShortVersionString</key><string>0.8</string>
+	<key>CFBundleVersion</key><string>8</string>
 	<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
 	<key>DTPlatformName</key><string>iphoneos</string>
 	<key>MinimumOSVersion</key><string>16.0</string>
@@ -30,6 +30,5 @@
 	<key>NSPhotoLibraryAddUsageDescription</key><string>保存 Claude 生成的图片到相册。</string>
 	<key>AppHomeURL</key><string>https://claude.ai/</string>
 	<key>AppInternalSuffixes</key><array><string>claude.ai</string><string>claude.com</string><string>anthropic.com</string><string>claudeusercontent.com</string><string>intercom.io</string><string>stripe.com</string><string>apple.com</string><string>microsoftonline.com</string><string>live.com</string><string>microsoft.com</string><string>google.com</string><string>cloudflare.com</string></array>
-	<key>WKAppBoundDomains</key><array><string>claude.ai</string><string>claude.com</string><string>anthropic.com</string><string>claudeusercontent.com</string></array>
 </dict>
 </plist>
